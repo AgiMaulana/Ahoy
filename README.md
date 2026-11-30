@@ -42,6 +42,16 @@ explicitly referenced tool, so listing 127 GitHub tools never dumps 127 schemas.
   "arguments": { "owner": "AgiMaulana", "repo": "xenv", "pull_number": 1 } }
 ```
 
+`invoke` takes exactly three keys: `server`, `tool`, and `arguments`. The
+downstream tool's own input fields go **inside `arguments`** — never at the top
+level of `invoke`. For example, if `discover(query="slack.read_thread")` shows
+`channel_id`, `thread_ts`, and `limit`, call:
+
+```json
+{ "server": "slack", "tool": "read_thread",
+  "arguments": { "channel_id": "C05PCQ76H1N", "thread_ts": "1794284387.217349", "limit": 100 } }
+```
+
 `invoke` is deliberately separate from `discover`: discovery is read-only,
 while `invoke` is the authorization boundary (the same "discovery ≠ access"
 line used by `xenv`). If a downstream stdio process dies, Ahoy transparently
