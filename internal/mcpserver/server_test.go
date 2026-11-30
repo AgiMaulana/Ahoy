@@ -117,6 +117,55 @@ func TestResolveInvokeShapes(t *testing.T) {
 	}
 }
 
+// Android Studio rewrites call arguments using only the properties declared in
+// a tool's input schema. An empty "$defs" makes its proxy pass arguments
+// through untouched (see invokeInputSchema); without it every invoke call
+// reached Ahoy as {}, which is the regression in #15.
+func TestInvokeSchemaKeepsArgumentsOnStudioProxy(t *testing.T) {
+	tool := invokeTool()
+	if tool.Name != "invoke" {
+		t.Fatalf("tool name = %q, want invoke", tool.Name)
+	}
+
+	raw, err := json.Marshal(tool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		InputSchema map[string]json.RawMessage `json:"inputSchema"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+
+	defs, ok := wire.InputSchema["$defs"]
+	if !ok {
+		t.Fatal(`input schema has no "$defs"; Android Studio will drop undeclared arguments`)
+	}
+	var defsObject map[string]json.RawMessage
+	if err := json.Unmarshal(defs, &defsObject); err != nil {
+		t.Fatalf(`"$defs" is not a JSON object: %v`, err)
+	}
+
+	var properties map[string]json.RawMessage
+	if err := json.Unmarshal(wire.InputSchema["properties"], &properties); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"server", "tool", "arguments"} {
+		if _, ok := properties[name]; !ok {
+			t.Fatalf("input schema property %q missing", name)
+		}
+	}
+
+	var required []string
+	if err := json.Unmarshal(wire.InputSchema["required"], &required); err != nil {
+		t.Fatal(err)
+	}
+	if len(required) != 2 || required[0] != "server" || required[1] != "tool" {
+		t.Fatalf("required = %v, want [server tool]", required)
+	}
+}
+
 func TestInvokeShapeErrorListsKeys(t *testing.T) {
 	req := invokeRequest(map[string]any{"server": "demo", "query": "x"})
 	msg := invokeShapeError(req)

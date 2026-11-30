@@ -64,20 +64,7 @@ func New(gw *gateway.Gateway) *server.MCPServer {
 	)
 
 	s.AddTool(
-		mcp.NewTool("invoke",
-			mcp.WithDescription("Execute a tool on an MCP server connected behind the Ahoy gateway — the only execution surface for downstream MCP tools. Pass the downstream tool's own input fields inside `arguments`, never at the top level: invoke(server=\"github\", tool=\"get_pull_request\", arguments={\"owner\": \"...\", \"repo\": \"...\", \"pull_number\": 1})."),
-			mcp.WithString("server",
-				mcp.Required(),
-				mcp.Description("Name of the target MCP server, as shown by discover."),
-			),
-			mcp.WithString("tool",
-				mcp.Required(),
-				mcp.Description("Tool name on that server, e.g. \"get_pull_request\" or \"github.get_pull_request\"."),
-			),
-			mcp.WithObject("arguments",
-				mcp.Description("Object holding the downstream tool's input fields, matching the schema from discover(\"server.tool\"). Put every field here — never at the top level of invoke."),
-			),
-		),
+		invokeTool(),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			serverName, toolName, args := resolveInvoke(req)
 			if toolName == "" {
@@ -92,6 +79,50 @@ func New(gw *gateway.Gateway) *server.MCPServer {
 	)
 
 	return s
+}
+
+// invokeInputSchema is the invoke tool's JSON Schema. It is written out in full
+// instead of being built with mcp.WithString/mcp.WithObject because it carries
+// an empty "$defs" object on purpose.
+//
+// Android Studio's MCP proxy rebuilds tool-call arguments from the schema's
+// declared properties: values for undeclared top-level keys are dropped, and
+// objects are reconstructed from their declared properties only. A normal
+// invoke call (or a mistaken flat one) therefore reached Ahoy as {} and failed
+// with "`tool` is required". Its serializer takes a verbatim pass-through path
+// when the schema has "$defs", so the empty object below keeps the call intact:
+// a correct call reaches the downstream tool, and a flat one reaches Ahoy's
+// shape error with the offending keys listed. "$defs" is valid JSON Schema and
+// ignored by clients that do not use it; remove it once Studio stops rewriting
+// arguments.
+const invokeInputSchema = `{
+  "type": "object",
+  "properties": {
+    "server": {
+      "type": "string",
+      "description": "Name of the target MCP server, as shown by discover."
+    },
+    "tool": {
+      "type": "string",
+      "description": "Tool name on that server, e.g. \"get_pull_request\" or \"github.get_pull_request\"."
+    },
+    "arguments": {
+      "type": "object",
+      "description": "Object holding the downstream tool's input fields, matching the schema from discover(\"server.tool\"). Put every field here — never at the top level of invoke.",
+      "properties": {},
+      "additionalProperties": true
+    }
+  },
+  "required": ["server", "tool"],
+  "$defs": {}
+}`
+
+func invokeTool() mcp.Tool {
+	return mcp.NewToolWithRawSchema(
+		"invoke",
+		"Execute a tool on an MCP server connected behind the Ahoy gateway — the only execution surface for downstream MCP tools. Pass the downstream tool's own input fields inside `arguments`, never at the top level: invoke(server=\"github\", tool=\"get_pull_request\", arguments={\"owner\": \"...\", \"repo\": \"...\", \"pull_number\": 1}).",
+		json.RawMessage(invokeInputSchema),
+	)
 }
 
 // resolveInvoke extracts the server name, tool name and downstream arguments
