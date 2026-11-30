@@ -4,6 +4,10 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -63,11 +67,11 @@ func New(gw *gateway.Gateway) *server.MCPServer {
 			),
 		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			toolName := req.GetString("tool", "")
+			serverName, toolName, args := resolveInvoke(req)
 			if toolName == "" {
-				return mcp.NewToolResultError("`tool` is required"), nil
+				return mcp.NewToolResultError(invokeShapeError(req)), nil
 			}
-			result, err := gw.Invoke(ctx, req.GetString("server", ""), toolName, nestedArguments(req))
+			result, err := gw.Invoke(ctx, serverName, toolName, args)
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
@@ -78,12 +82,78 @@ func New(gw *gateway.Gateway) *server.MCPServer {
 	return s
 }
 
-// nestedArguments extracts the "arguments" object from the invoke call so it is
-// forwarded verbatim to the downstream tool.
-func nestedArguments(req mcp.CallToolRequest) map[string]any {
-	nested, ok := req.GetArguments()["arguments"].(map[string]any)
-	if !ok {
-		return nil
+// resolveInvoke extracts the server name, tool name and downstream arguments
+// from an invoke call. Standard clients send {server, tool, arguments} at the
+// top level, but some wrap all of that inside a single extra "arguments"
+// object, and some stringify the whole parameter object. All three shapes
+// resolve to the same call.
+func resolveInvoke(req mcp.CallToolRequest) (server, tool string, args map[string]any) {
+	params := invokeParams(req)
+
+	if t, ok := stringParam(params, "tool"); ok {
+		server, _ = stringParam(params, "server")
+		return server, t, parsedObject(params["arguments"])
 	}
-	return nested
+
+	// The client nested everything inside one extra "arguments" layer —
+	// {"arguments": {"server": ..., "tool": ..., "arguments": {...}}} —
+	// possibly with the server kept at the top level. Unwrap it.
+	if inner := parsedObject(params["arguments"]); inner != nil {
+		if t, ok := stringParam(inner, "tool"); ok {
+			server, _ = stringParam(inner, "server")
+			if server == "" {
+				server, _ = stringParam(params, "server")
+			}
+			return server, t, parsedObject(inner["arguments"])
+		}
+	}
+	return "", "", nil
+}
+
+// invokeParams returns the invoke call's parameter object, tolerating clients
+// that stringify it: {"arguments": "{\"server\": ...}"}.
+func invokeParams(req mcp.CallToolRequest) map[string]any {
+	params := req.GetArguments()
+	if len(params) > 0 {
+		return params
+	}
+	return parsedObject(req.Params.Arguments)
+}
+
+// parsedObject returns v when it is a JSON object, or parses v when it is a
+// JSON-encoded object string. Used both for the invoke envelope and for the
+// downstream arguments: schema-violating clients stringify objects, and the
+// gateway should still reach the tool with the intended arguments rather than
+// silently dropping them. Values that are not JSON objects stay nil.
+func parsedObject(v any) map[string]any {
+	switch t := v.(type) {
+	case map[string]any:
+		return t
+	case string:
+		var out map[string]any
+		if err := json.Unmarshal([]byte(t), &out); err == nil {
+			return out
+		}
+	}
+	return nil
+}
+
+func stringParam(params map[string]any, key string) (string, bool) {
+	v, ok := params[key].(string)
+	return v, ok
+}
+
+// invokeShapeError names the expected invoke shape and, when something was
+// sent, which top-level keys arrived — enough to diagnose a misbehaving client.
+func invokeShapeError(req mcp.CallToolRequest) string {
+	params := invokeParams(req)
+	keys := make([]string, 0, len(params))
+	for k := range params {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	if len(keys) == 0 {
+		return "`tool` is required — invoke expects {\"server\", \"tool\", \"arguments\"}"
+	}
+	return fmt.Sprintf("`tool` is required — invoke expects {\"server\", \"tool\", \"arguments\"}; got keys [%s]", strings.Join(keys, ", "))
 }

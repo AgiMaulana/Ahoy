@@ -110,6 +110,23 @@ func TestGatewayEndToEnd(t *testing.T) {
 	}); !strings.Contains(got, "5") {
 		t.Fatalf("invoke(add, 2, 3) = %q, want 5", got)
 	}
+
+	// Some MCP clients wrap every invoke parameter inside one extra
+	// "arguments" layer, or stringify it; the gateway must unwrap both.
+	if got := callText(t, ctx, gw, "invoke", map[string]any{
+		"arguments": map[string]any{
+			"server":    "demo",
+			"tool":      "add",
+			"arguments": map[string]any{"a": 2, "b": 3},
+		},
+	}); !strings.Contains(got, "5") {
+		t.Fatalf("wrapped invoke(add, 2, 3) = %q, want 5", got)
+	}
+	if got := callText(t, ctx, gw, "invoke", map[string]any{
+		"arguments": `{"server":"demo","tool":"add","arguments":{"a":2,"b":3}}`,
+	}); !strings.Contains(got, "5") {
+		t.Fatalf("stringified invoke(add, 2, 3) = %q, want 5", got)
+	}
 }
 
 func TestGatewayReconnectsAfterDownstreamDeath(t *testing.T) {
