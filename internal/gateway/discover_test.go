@@ -52,6 +52,47 @@ func TestDiscoverToolSchema(t *testing.T) {
 	}
 }
 
+func TestDiscoverToolSchemaShowsNestedInvokeExample(t *testing.T) {
+	g := seededGateway()
+	g.servers["slack"].tools = []mcp.Tool{{
+		Name:        "read_thread",
+		Description: "Read a thread",
+		InputSchema: mcp.ToolInputSchema{
+			Type: "object",
+			Properties: map[string]any{
+				"channel_id": map[string]any{"type": "string"},
+				"thread_ts":  map[string]any{"type": "string"},
+				"limit":      map[string]any{"type": "integer"},
+			},
+			Required: []string{"channel_id", "thread_ts"},
+		},
+	}}
+
+	got := g.Discover("slack.read_thread")
+	want := `Invoke: invoke(server="slack", tool="read_thread", arguments={"channel_id": "<channel_id>", "thread_ts": "<thread_ts>", "limit": 0})`
+	if !strings.Contains(got, want) {
+		t.Fatalf("discover(schema) = %q, want %q", got, want)
+	}
+	if !strings.Contains(got, "inside `arguments`, never at the top level") {
+		t.Fatalf("discover(schema) = %q, want explicit nesting guidance", got)
+	}
+}
+
+func TestExampleArgumentsUsesEnumsAndEmptyObjects(t *testing.T) {
+	schema := mcp.ToolInputSchema{
+		Properties: map[string]any{
+			"mode":   map[string]any{"type": "string", "enum": []any{"fast", "slow"}},
+			"flags":  map[string]any{"type": "object"},
+			"values": map[string]any{"type": "array"},
+		},
+	}
+	got := exampleArguments(schema)
+	want := `{"flags": {}, "mode": "fast", "values": []}`
+	if got != want {
+		t.Fatalf("exampleArguments() = %s, want %s", got, want)
+	}
+}
+
 func TestDiscoverSearch(t *testing.T) {
 	got := seededGateway().Discover("pull request")
 	if !strings.Contains(got, "github.get_pull_request") {

@@ -126,4 +126,30 @@ func TestInvokeShapeErrorListsKeys(t *testing.T) {
 	if !strings.Contains(msg, "query") || !strings.Contains(msg, "server") {
 		t.Fatalf("invokeShapeError() = %q, want observed keys listed", msg)
 	}
+	if !strings.Contains(msg, "inside `arguments`, not at the top level") {
+		t.Fatalf("invokeShapeError() = %q, want nesting guidance", msg)
+	}
+}
+
+func TestInvokeShapeErrorNamesDocumentedShape(t *testing.T) {
+	msg := invokeShapeError(invokeRequest(nil))
+	if !strings.Contains(msg, `"server"`) || !strings.Contains(msg, `"tool"`) || !strings.Contains(msg, `"arguments"`) {
+		t.Fatalf("invokeShapeError() = %q, want the documented invoke shape", msg)
+	}
+}
+
+// The failure in #13: downstream fields were sent at the top level of invoke.
+func TestInvokeShapeErrorForDownstreamFieldsAtTopLevel(t *testing.T) {
+	req := invokeRequest(map[string]any{
+		"channel_id": "C05PCQ76H1N", "thread_ts": "1794284387.217349", "limit": 100,
+	})
+	msg := invokeShapeError(req)
+	for _, key := range []string{"channel_id", "limit", "thread_ts"} {
+		if !strings.Contains(msg, key) {
+			t.Fatalf("invokeShapeError() = %q, want key %q listed", msg, key)
+		}
+	}
+	if !strings.Contains(msg, "inside `arguments`") {
+		t.Fatalf("invokeShapeError() = %q, want guidance to nest fields", msg)
+	}
 }

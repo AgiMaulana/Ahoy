@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -12,6 +13,7 @@ const (
 	maxServerTools   = 50
 	maxSearchResults = 30
 	maxDescLen       = 140
+	maxExampleFields = 8
 )
 
 // Discover resolves a discovery query into a compact, human-readable answer.
@@ -46,7 +48,7 @@ func (g *Gateway) listServers() string {
 	}
 	b.WriteString(`Next: discover(query="<server>") to list tools, ` +
 		`discover(query="<server>.<tool>") for an input schema, then ` +
-		`invoke(server, tool, arguments).`)
+		`invoke(server="<server>", tool="<tool>", arguments={...}).`)
 	return b.String()
 }
 
@@ -174,8 +176,66 @@ func formatToolSchema(s *Server, tool mcp.Tool) string {
 	if schema, err := json.MarshalIndent(tool.InputSchema, "", "  "); err == nil {
 		fmt.Fprintf(&b, "Input schema:\n%s\n", schema)
 	}
-	fmt.Fprintf(&b, "Invoke: invoke(server=%q, tool=%q, arguments={...})", s.Name, tool.Name)
+	fmt.Fprintf(&b, "Invoke: invoke(server=%q, tool=%q, arguments=%s)\n",
+		s.Name, tool.Name, exampleArguments(tool.InputSchema))
+	b.WriteString("Put the tool's input fields inside `arguments`, never at the top level of invoke.")
 	return b.String()
+}
+
+// exampleArguments renders a small, clearly-placeholder arguments object from a
+// tool's input schema so discover can show a complete, correctly-shaped invoke
+// call. Required fields come first; at most maxExampleFields are shown.
+func exampleArguments(schema mcp.ToolInputSchema) string {
+	if len(schema.Properties) == 0 {
+		return "{}"
+	}
+
+	names := make([]string, 0, len(schema.Properties))
+	seen := make(map[string]bool, len(schema.Properties))
+	for _, name := range schema.Required {
+		if _, ok := schema.Properties[name]; ok && !seen[name] {
+			names = append(names, name)
+			seen[name] = true
+		}
+	}
+	rest := make([]string, 0, len(schema.Properties))
+	for name := range schema.Properties {
+		if !seen[name] {
+			rest = append(rest, name)
+		}
+	}
+	sort.Strings(rest)
+	names = append(names, rest...)
+	if len(names) > maxExampleFields {
+		names = names[:maxExampleFields]
+	}
+
+	fields := make([]string, 0, len(names))
+	for _, name := range names {
+		fields = append(fields, fmt.Sprintf("%q: %s", name, exampleValue(name, schema.Properties[name])))
+	}
+	return "{" + strings.Join(fields, ", ") + "}"
+}
+
+func exampleValue(name string, prop any) string {
+	p, _ := prop.(map[string]any)
+	if enum, ok := p["enum"].([]any); ok && len(enum) > 0 {
+		if v, err := json.Marshal(enum[0]); err == nil {
+			return string(v)
+		}
+	}
+	switch p["type"] {
+	case "integer", "number":
+		return "0"
+	case "boolean":
+		return "true"
+	case "array":
+		return "[]"
+	case "object":
+		return "{}"
+	default:
+		return fmt.Sprintf("%q", "<"+name+">")
+	}
 }
 
 func summarize(desc string) string {

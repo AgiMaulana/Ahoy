@@ -21,6 +21,18 @@ familiar third-party MCP tool names in your tool list, that is expected: they
 exist behind Ahoy, not as direct tools for you. Do not conclude that no MCP
 servers are connected — call discover() first and check.
 
+invoke takes exactly three parameters:
+- server: the target server name, as shown by discover().
+- tool: the tool name on that server.
+- arguments: an object holding that tool's own input fields.
+
+The downstream tool's input fields go INSIDE arguments. Never pass them at the
+top level of invoke. If discover(query="github.get_pull_request") shows fields
+owner, repo and pull_number, call:
+
+  invoke(server="github", tool="get_pull_request",
+         arguments={"owner": "AgiMaulana", "repo": "Ahoy", "pull_number": 13})
+
 To use an external service:
 1. discover()                          -> list connected servers (names only).
 2. discover(query="<server>")          -> list that server's tools.
@@ -53,7 +65,7 @@ func New(gw *gateway.Gateway) *server.MCPServer {
 
 	s.AddTool(
 		mcp.NewTool("invoke",
-			mcp.WithDescription("Execute a tool on an MCP server connected behind the Ahoy gateway — the only execution surface for downstream MCP tools."),
+			mcp.WithDescription("Execute a tool on an MCP server connected behind the Ahoy gateway — the only execution surface for downstream MCP tools. Pass the downstream tool's own input fields inside `arguments`, never at the top level: invoke(server=\"github\", tool=\"get_pull_request\", arguments={\"owner\": \"...\", \"repo\": \"...\", \"pull_number\": 1})."),
 			mcp.WithString("server",
 				mcp.Required(),
 				mcp.Description("Name of the target MCP server, as shown by discover."),
@@ -63,7 +75,7 @@ func New(gw *gateway.Gateway) *server.MCPServer {
 				mcp.Description("Tool name on that server, e.g. \"get_pull_request\" or \"github.get_pull_request\"."),
 			),
 			mcp.WithObject("arguments",
-				mcp.Description("Arguments object matching the tool's input schema."),
+				mcp.Description("Object holding the downstream tool's input fields, matching the schema from discover(\"server.tool\"). Put every field here — never at the top level of invoke."),
 			),
 		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -145,6 +157,8 @@ func stringParam(params map[string]any, key string) (string, bool) {
 
 // invokeShapeError names the expected invoke shape and, when something was
 // sent, which top-level keys arrived — enough to diagnose a misbehaving client.
+// The common mistake is passing the downstream tool's input fields at the top
+// level of invoke instead of inside "arguments", so the error says that too.
 func invokeShapeError(req mcp.CallToolRequest) string {
 	params := invokeParams(req)
 	keys := make([]string, 0, len(params))
@@ -152,8 +166,12 @@ func invokeShapeError(req mcp.CallToolRequest) string {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	const expected = `invoke expects {"server": "<server>", "tool": "<tool>", "arguments": {...}}`
 	if len(keys) == 0 {
-		return "`tool` is required — invoke expects {\"server\", \"tool\", \"arguments\"}"
+		return "`tool` is required — " + expected
 	}
-	return fmt.Sprintf("`tool` is required — invoke expects {\"server\", \"tool\", \"arguments\"}; got keys [%s]", strings.Join(keys, ", "))
+	return fmt.Sprintf(
+		"`tool` is required — %s; got keys [%s]. "+
+			"Put the downstream tool's input fields inside `arguments`, not at the top level.",
+		expected, strings.Join(keys, ", "))
 }

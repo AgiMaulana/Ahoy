@@ -127,6 +127,12 @@ func TestGatewayEndToEnd(t *testing.T) {
 	}); !strings.Contains(got, "5") {
 		t.Fatalf("stringified invoke(add, 2, 3) = %q, want 5", got)
 	}
+
+	// Passing the downstream tool's fields at the top level of invoke is the
+	// mistake reported in #13; the error must say where those fields belong.
+	if got := callText(t, ctx, gw, "invoke", map[string]any{"a": 2, "b": 3}); !strings.Contains(got, "inside `arguments`") {
+		t.Fatalf("misplaced invoke fields = %q, want nesting guidance", got)
+	}
 }
 
 func TestGatewayReconnectsAfterDownstreamDeath(t *testing.T) {
