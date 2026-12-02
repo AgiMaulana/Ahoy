@@ -257,7 +257,8 @@ func TestFallbackScope(t *testing.T) {
 		{"empty suffix", "GET", protectedResourcePath + "/", 404, 200, false},
 		{"similar prefix", "GET", protectedResourcePath + "-other/mcp", 404, 200, false},
 		{"encoded separator", "GET", protectedResourcePath + "%2Fmcp", 404, 200, false},
-		{"authorization metadata", "GET", "/.well-known/oauth-authorization-server/mcp", 404, 200, false},
+		{"authorization metadata", "GET", "/.well-known/oauth-authorization-server/mcp", 404, 200, true},
+		{"openid metadata", "GET", "/.well-known/openid-configuration/mcp", 404, 200, true},
 		{"token request", "POST", "/token", 404, 200, false},
 		{"registration request", "POST", "/register", 404, 200, false},
 		{"other GET", "GET", "/mcp", 404, 200, false},
@@ -272,7 +273,7 @@ func TestFallbackScope(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests <- r.URL.EscapedPath()
 				status := tc.status
-				if r.URL.Path == protectedResourcePath {
+				if slices.Contains([]string{protectedResourcePath, authServerPath, openIDConfigurationPath}, r.URL.Path) {
 					status = tc.rootStatus
 				}
 				w.WriteHeader(status)
@@ -292,7 +293,7 @@ func TestFallbackScope(t *testing.T) {
 			wantRequests := []string{tc.path}
 			if tc.fallback {
 				wantStatus = tc.rootStatus
-				wantRequests = append(wantRequests, protectedResourcePath)
+				wantRequests = append(wantRequests, rootWellKnownPath(tc.path))
 			}
 			if resp.StatusCode != wantStatus {
 				t.Errorf("status = %d, want %d", resp.StatusCode, wantStatus)
@@ -300,6 +301,63 @@ func TestFallbackScope(t *testing.T) {
 			assertRequests(t, requests, wantRequests)
 		})
 	}
+}
+
+func TestRootAuthorizationServerMetadataFeedsRegistration(t *testing.T) {
+	requests := make(chan string, 32)
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Method + " " + r.URL.Path
+		switch r.URL.Path {
+		case protectedResourcePath + "/v1/mcp", protectedResourcePath,
+			authServerPath + "/v1/mcp":
+			http.NotFound(w, r)
+		case authServerPath:
+			writeJSON(t, w, map[string]any{
+				"issuer":                 server.URL,
+				"authorization_endpoint": server.URL + "/v1/authorize",
+				"token_endpoint":         server.URL + "/v1/token",
+				"registration_endpoint":  server.URL + "/v1/register",
+			})
+		case "/v1/register":
+			if got := r.Header.Get("Content-Type"); got != "application/json" {
+				t.Errorf("content type = %q", got)
+			}
+			w.WriteHeader(http.StatusCreated)
+			writeJSON(t, w, map[string]any{"client_id": "atlassian-client"})
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	cfg := transport.OAuthConfig{
+		RedirectURI: "http://127.0.0.1:53127/callback",
+		HTTPClient:  NewClient(),
+	}
+	handler := transport.NewOAuthHandler(cfg)
+	handler.SetBaseURL(server.URL + "/v1/mcp")
+	metadata, err := handler.GetServerMetadata(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.RegistrationEndpoint != server.URL+"/v1/register" {
+		t.Fatalf("registration endpoint = %q, want the root metadata value", metadata.RegistrationEndpoint)
+	}
+	if err := handler.RegisterClient(t.Context(), "Ahoy"); err != nil {
+		t.Fatal(err)
+	}
+	if handler.GetClientID() != "atlassian-client" {
+		t.Errorf("client id = %q", handler.GetClientID())
+	}
+	assertRequests(t, requests, []string{
+		"GET " + protectedResourcePath + "/v1/mcp",
+		"GET " + protectedResourcePath,
+		"GET " + authServerPath + "/v1/mcp",
+		"GET " + authServerPath,
+		"POST /v1/register",
+	})
 }
 
 func TestFallbackPreservesRequestAndClosesBody(t *testing.T) {
