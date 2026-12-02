@@ -195,8 +195,11 @@ reachable at add time. `-name` overrides the derived name; every command accepts
 `-config` (default: `$AHOY_HOME/config.json`, else `~/.ahoy/config.json`).
 
 `login` discovers OAuth metadata, uses PKCE and a localhost callback, then saves
-the token. If path-specific protected-resource metadata returns 404, discovery
-tries the same server's root metadata before authorization-server discovery.
+the token. Discovery first tries the path-scoped well-known URLs; if they
+return 404, it retries the root ones (`/.well-known/oauth-protected-resource`,
+`/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`)
+before falling back to guessed default endpoints. That is what makes servers
+that publish metadata only at the root — Atlassian's `mcp.atlassian.com` — work.
 Dynamic client registration is attempted when no client credentials are available. Use
 `-client-id`/`-client-secret` for a pre-registered client, `-scope` to request
 scopes (or set `scopes` on the server in `config.json`), and `-port` if the
