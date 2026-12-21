@@ -35,7 +35,7 @@ func (t *rootMetadataTransport) RoundTrip(req *http.Request) (*http.Response, er
 		return resp, nil
 	}
 
-	// mcp-go v1.1.1 gives up after a path-specific well-known 404:
+	// mcp-go v1.10.0 gives up after a path-specific well-known 404:
 	//   - PRM: skips the root metadata before authorization-server discovery.
 	//   - AS metadata: jumps to guessed default endpoints (/register, ...).
 	// Servers such as Atlassian publish it only at the root, so retry there

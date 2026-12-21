@@ -202,6 +202,7 @@ func TestExpiredTokenRefreshUsesRootMetadata(t *testing.T) {
 
 	store := transport.NewMemoryTokenStore()
 	if err := store.SaveToken(t.Context(), &transport.Token{
+		Issuer:       server.URL,
 		AccessToken:  "expired-access",
 		RefreshToken: "old-refresh",
 		ExpiresAt:    time.Now().Add(-time.Hour),
